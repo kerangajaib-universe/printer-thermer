@@ -1,0 +1,216 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  formatRowNumber,
+  formatTwoColumnLine,
+  isNumericByteMapJson,
+  normalizeImageContent,
+  parseSavedEntryRow,
+} from './thermerParser';
+import {
+  buildEscPosBytes,
+  chunkBytes,
+  DEFAULT_BLE_CHUNK_SIZE,
+  KNOWN_PRINTER_SERVICES,
+} from './escPos';
+
+test('parseSavedEntryRow parses JSON ltext/rtext with independent bold flags', () => {
+  const entry = parseSavedEntryRow({
+    _id: 1,
+    savedlistid: 10,
+    boldstatus: 0,
+    content: JSON.stringify({ltext: 'TOTAL', rtext: 'Rp 54.000', lbold: 1, rbold: 0}),
+    align: 0,
+    sort: 1,
+  });
+  assert.equal(entry.kind, 'two_column');
+  assert.equal(entry.leftText, 'TOTAL');
+  assert.equal(entry.rightText, 'Rp 54.000');
+  assert.equal(entry.leftBold, true);
+  assert.equal(entry.rightBold, false);
+});
+
+test('parseSavedEntryRow cleans 000h4tKD8Uj and splits h4sFw8Uj tokens', () => {
+  const withDigits = parseSavedEntryRow({
+    _id: 2,
+    savedlistid: 10,
+    content: '000h4tKD8Uj0h4sFw8Uj1h4sFw8Uj2x Kopi Susuh4sFw8Uj36.000',
+    sort: 2,
+  });
+  assert.equal(withDigits.kind, 'two_column');
+  assert.equal(withDigits.leftText, '2x Kopi Susu');
+  assert.equal(withDigits.rightText, '36.000');
+  assert.equal(withDigits.leftBold, false);
+  assert.equal(withDigits.rightBold, true);
+
+  const plainTokens = parseSavedEntryRow({
+    _id: 3,
+    savedlistid: 10,
+    content: '000h4tKD8UjSelamat h4sFw8UjBerbelanja',
+    sort: 3,
+  });
+  assert.equal(plainTokens.kind, 'text');
+  assert.equal(plainTokens.text, 'Selamat Berbelanja');
+});
+
+test('parseSavedEntryRow parses dividers ---, ___, and ***', () => {
+  for (const [raw, expected] of [
+    ['---', '-'],
+    ['___', '_'],
+    ['***', '*'],
+  ] as const) {
+    const entry = parseSavedEntryRow({_id: 4, savedlistid: 1, content: raw});
+    assert.equal(entry.kind, 'divider');
+    assert.equal(entry.dividerChar, expected);
+  }
+});
+
+test('parseSavedEntryRow detects JSON image objects and normalizes imgcontent', () => {
+  assert.equal(isNumericByteMapJson({'0': 48, '1': 49}), true);
+  assert.equal(isNumericByteMapJson({ltext: 'a', rtext: 'b'}), false);
+
+  const sampleB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR42g==';
+  const entry = parseSavedEntryRow({
+    _id: 5,
+    savedlistid: 1,
+    content: '{"0":48,"1":49,"2":50}',
+    imgcontent: sampleB64,
+  });
+  assert.equal(entry.kind, 'image');
+  assert.equal(entry.imageDataUrl, `data:image/png;base64,${sampleB64}`);
+
+  const placeholder = parseSavedEntryRow({
+    _id: 6,
+    savedlistid: 1,
+    content: '{"0":48,"1":49}',
+    imgcontent: null,
+  });
+  assert.equal(placeholder.kind, 'image');
+  assert.equal(placeholder.imageDataUrl, null);
+});
+
+test('parseSavedEntryRow preserves align, boldstatus, and underlinestatus for plain text', () => {
+  const entry = parseSavedEntryRow({
+    _id: 7,
+    savedlistid: 1,
+    boldstatus: 1,
+    underlinestatus: 1,
+    align: 1,
+    content: 'TOKO MAJU JAYA',
+  });
+  assert.equal(entry.kind, 'text');
+  assert.equal(entry.text, 'TOKO MAJU JAYA');
+  assert.equal(entry.align, 1);
+  assert.equal(entry.bold, true);
+  assert.equal(entry.underline, true);
+});
+
+test('formatRowNumber and formatTwoColumnLine format receipt text cleanly', () => {
+  assert.equal(formatRowNumber(0), '01');
+  assert.equal(formatRowNumber(8), '09');
+  assert.equal(formatRowNumber(9), '10');
+  const line = formatTwoColumnLine('TOTAL', 'Rp 50.000', 32);
+  assert.equal(line.length, 32);
+  assert.ok(line.startsWith('TOTAL'));
+  assert.ok(line.endsWith('Rp 50.000'));
+});
+
+test('normalizeImageContent accepts raw base64, data URL, and Uint8Array PNG', () => {
+  assert.equal(normalizeImageContent(null), null);
+  assert.equal(
+    normalizeImageContent('data:image/png;base64,AAAA'),
+    'data:image/png;base64,AAAA',
+  );
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
+  const url = normalizeImageContent(pngBytes);
+  assert.ok(url?.startsWith('data:image/png;base64,'));
+});
+
+test('buildEscPosBytes emits init, Font A, Double Height/Both with reset, and 4-line feed', () => {
+  const entries = [
+    {
+      ...parseSavedEntryRow({_id: 1, savedlistid: 1, content: 'SPBU 64.739.01', align: 1, boldstatus: 1}),
+      size: 'double_height' as const,
+    },
+    parseSavedEntryRow({_id: 2, savedlistid: 1, content: '---'}),
+    {
+      ...parseSavedEntryRow({
+        _id: 3,
+        savedlistid: 1,
+        content: JSON.stringify({ltext: 'TOTAL', rtext: '50.000', lbold: 1, rbold: 1}),
+      }),
+      size: 'double_both' as const,
+    },
+  ];
+  const bytes = buildEscPosBytes(entries, '50mm');
+  // ESC @ init + ESC M 0 Font A at start
+  assert.deepEqual(Array.from(bytes.slice(0, 5)), [0x1b, 0x40, 0x1b, 0x4d, 0x00]);
+
+  const containsSeq = (haystack: Uint8Array, seq: number[]) => {
+    for (let i = 0; i <= haystack.length - seq.length; i += 1) {
+      let match = true;
+      for (let j = 0; j < seq.length; j += 1) {
+        if (haystack[i + j] !== seq[j]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) return true;
+    }
+    return false;
+  };
+
+  assert.equal(containsSeq(bytes, [0x1b, 0x21, 0x10]), true, 'Missing Double Height ESC ! 0x10');
+  assert.equal(containsSeq(bytes, [0x1b, 0x21, 0x30]), true, 'Missing Double Both ESC ! 0x30');
+  assert.equal(containsSeq(bytes, [0x1b, 0x21, 0x00]), true, 'Missing Normal reset ESC ! 0x00');
+
+  // ESC d 4 (feed 4 lines) at end
+  assert.deepEqual(Array.from(bytes.slice(-3)), [0x1b, 0x64, 0x04]);
+
+  // 50mm divider should repeat '-' 32 times
+  const text50 = new TextDecoder('latin1').decode(bytes);
+  assert.ok(text50.includes('-'.repeat(32)));
+
+  // 80mm divider should repeat '-' 48 times
+  const bytes80 = buildEscPosBytes(
+    [parseSavedEntryRow({_id: 1, savedlistid: 1, content: '---'})],
+    '80mm',
+  );
+  const text80 = new TextDecoder('latin1').decode(bytes80);
+  assert.ok(text80.includes('-'.repeat(48)));
+});
+
+test('chunkBytes splits payload into <= 20-byte chunks and preserves all bytes', () => {
+  assert.equal(DEFAULT_BLE_CHUNK_SIZE, 20);
+  const input = new Uint8Array(53);
+  for (let i = 0; i < input.length; i += 1) {
+    input[i] = i;
+  }
+  const chunks = chunkBytes(input);
+  assert.equal(chunks.length, 3);
+  assert.equal(chunks[0].length, 20);
+  assert.equal(chunks[1].length, 20);
+  assert.equal(chunks[2].length, 13);
+
+  const merged = new Uint8Array(chunks.reduce((acc, c) => acc + c.length, 0));
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.length;
+  }
+  assert.deepEqual(Array.from(merged), Array.from(input));
+  assert.deepEqual(chunkBytes(new Uint8Array(0)), []);
+});
+
+test('KNOWN_PRINTER_SERVICES includes all required thermal BLE service UUIDs', () => {
+  const required = [
+    '000018f0-0000-1000-8000-00805f9b34fb',
+    'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+    '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+    '0000ff00-0000-1000-8000-00805f9b34fb',
+    '0000ae30-0000-1000-8000-00805f9b34fb',
+  ];
+  for (const uuid of required) {
+    assert.ok(KNOWN_PRINTER_SERVICES.includes(uuid), `Missing UUID ${uuid}`);
+  }
+});

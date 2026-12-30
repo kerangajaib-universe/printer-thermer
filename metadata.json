@@ -1,0 +1,6 @@
+{
+  "name": "Thermer DB Inspector",
+  "description": "Alat inspeksi database SQLite (.db / .sqlite) hasil backup Thermer langsung di browser Anda.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
