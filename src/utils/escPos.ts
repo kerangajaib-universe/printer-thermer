@@ -1,5 +1,6 @@
 import type {PaperWidth, ThermerEntry} from '../types/thermer';
 import {
+  alignTextInWidth,
   DEFAULT_IMAGE_MARGIN_BOTTOM,
   DEFAULT_IMAGE_MARGIN_TOP,
   DEFAULT_IMAGE_SIZE,
@@ -265,24 +266,39 @@ export function buildEscPosBytes(
         bytes.push(ESC, 0x21, modeByte);
       }
 
-      if (entry.leftBold === entry.rightBold) {
-        bytes.push(ESC, 0x45, entry.leftBold ? 0x01 : 0x00);
-        const line = formatTwoColumnLine(
-          entry.leftText,
-          entry.rightText,
-          effectiveCharWidth,
-        );
-        bytes.push(...encodeAsciiSafe(line));
+      const leftAlign = entry.leftAlign ?? 0;
+      const rightAlign = entry.rightAlign ?? 2;
+      const isDefaultSplit = leftAlign === 0 && rightAlign === 2;
+
+      if (isDefaultSplit) {
+        if (entry.leftBold === entry.rightBold) {
+          bytes.push(ESC, 0x45, entry.leftBold ? 0x01 : 0x00);
+          const line = formatTwoColumnLine(
+            entry.leftText,
+            entry.rightText,
+            effectiveCharWidth,
+          );
+          bytes.push(...encodeAsciiSafe(line));
+        } else {
+          const left = entry.leftText ?? '';
+          const right = entry.rightText ?? '';
+          const gap = Math.max(1, effectiveCharWidth - left.length - right.length);
+          bytes.push(ESC, 0x45, entry.leftBold ? 0x01 : 0x00);
+          bytes.push(...encodeAsciiSafe(left));
+          bytes.push(ESC, 0x45, 0x00);
+          bytes.push(...encodeAsciiSafe(' '.repeat(gap)));
+          bytes.push(ESC, 0x45, entry.rightBold ? 0x01 : 0x00);
+          bytes.push(...encodeAsciiSafe(right));
+        }
       } else {
-        const left = entry.leftText ?? '';
-        const right = entry.rightText ?? '';
-        const gap = Math.max(1, effectiveCharWidth - left.length - right.length);
+        const leftW = Math.floor(effectiveCharWidth / 2);
+        const rightW = effectiveCharWidth - leftW;
+        const leftPart = alignTextInWidth(entry.leftText ?? '', leftW, leftAlign);
+        const rightPart = alignTextInWidth(entry.rightText ?? '', rightW, rightAlign);
         bytes.push(ESC, 0x45, entry.leftBold ? 0x01 : 0x00);
-        bytes.push(...encodeAsciiSafe(left));
-        bytes.push(ESC, 0x45, 0x00);
-        bytes.push(...encodeAsciiSafe(' '.repeat(gap)));
+        bytes.push(...encodeAsciiSafe(leftPart));
         bytes.push(ESC, 0x45, entry.rightBold ? 0x01 : 0x00);
-        bytes.push(...encodeAsciiSafe(right));
+        bytes.push(...encodeAsciiSafe(rightPart));
       }
 
       if (modeByte !== 0x00) {

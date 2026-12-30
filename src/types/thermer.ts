@@ -39,6 +39,8 @@ export interface ThermerEntry {
   rightText: string;
   leftBold: boolean;
   rightBold: boolean;
+  leftAlign?: ReceiptAlign; // 0 = kiri (default), 1 = tengah, 2 = kanan
+  rightAlign?: ReceiptAlign; // 0 = kiri, 1 = tengah, 2 = kanan (default)
   // Divider row
   dividerChar: '-' | '_' | '*';
   // Image row

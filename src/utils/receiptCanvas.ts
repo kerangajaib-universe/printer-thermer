@@ -248,26 +248,61 @@ export async function renderReceiptToPngBlob(
 
     if (block.kind === 'two_column') {
       const centerY = y + block.height / 2;
+      const leftAlign = entry.leftAlign ?? 0;
+      const rightAlign = entry.rightAlign ?? 2;
+      const isDefaultSplit = leftAlign === 0 && rightAlign === 2;
 
-      // Left column
-      ctx.save();
-      ctx.translate(padX, centerY);
-      ctx.scale(scaleX, scaleY);
-      ctx.fillStyle = inkColor;
-      ctx.font = `${entry.leftBold ? '700' : '400'} ${fontSize}px ${fontFamily}`;
-      ctx.textAlign = 'left';
-      ctx.fillText(entry.leftText, 0, 0, (contentWidth * 0.65) / scaleX);
-      ctx.restore();
+      if (isDefaultSplit) {
+        // Left column (full flexible space)
+        ctx.save();
+        ctx.translate(padX, centerY);
+        ctx.scale(scaleX, scaleY);
+        ctx.fillStyle = inkColor;
+        ctx.font = `${entry.leftBold ? '700' : '400'} ${fontSize}px ${fontFamily}`;
+        ctx.textAlign = 'left';
+        ctx.fillText(entry.leftText, 0, 0, (contentWidth * 0.65) / scaleX);
+        ctx.restore();
 
-      // Right column
-      ctx.save();
-      ctx.translate(widthPx - padX, centerY);
-      ctx.scale(scaleX, scaleY);
-      ctx.fillStyle = inkColor;
-      ctx.font = `${entry.rightBold ? '700' : '400'} ${fontSize}px ${fontFamily}`;
-      ctx.textAlign = 'right';
-      ctx.fillText(entry.rightText, 0, 0, (contentWidth * 0.55) / scaleX);
-      ctx.restore();
+        // Right column
+        ctx.save();
+        ctx.translate(widthPx - padX, centerY);
+        ctx.scale(scaleX, scaleY);
+        ctx.fillStyle = inkColor;
+        ctx.font = `${entry.rightBold ? '700' : '400'} ${fontSize}px ${fontFamily}`;
+        ctx.textAlign = 'right';
+        ctx.fillText(entry.rightText, 0, 0, (contentWidth * 0.55) / scaleX);
+        ctx.restore();
+      } else {
+        const colGap = 8;
+        const halfW = (contentWidth - colGap) / 2;
+        const drawAlignedCol = (
+          text: string,
+          bold: boolean,
+          align: 0 | 1 | 2,
+          startX: number,
+        ) => {
+          let anchorX = startX;
+          let canvasAlign: CanvasTextAlign = 'left';
+          if (align === 1) {
+            anchorX = startX + halfW / 2;
+            canvasAlign = 'center';
+          } else if (align === 2) {
+            anchorX = startX + halfW;
+            canvasAlign = 'right';
+          }
+          ctx.save();
+          ctx.translate(anchorX, centerY);
+          ctx.scale(scaleX, scaleY);
+          ctx.fillStyle = inkColor;
+          ctx.font = `${bold ? '700' : '400'} ${fontSize}px ${fontFamily}`;
+          ctx.textAlign = canvasAlign;
+          ctx.fillText(text, 0, 0, halfW / scaleX);
+          ctx.restore();
+        };
+
+        drawAlignedCol(entry.leftText, entry.leftBold, leftAlign, padX);
+        drawAlignedCol(entry.rightText, entry.rightBold, rightAlign, padX + halfW + colGap);
+      }
 
       y += block.height;
       continue;

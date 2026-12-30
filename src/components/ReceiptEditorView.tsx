@@ -22,6 +22,7 @@ import {
   Trash2,
   Type,
   Underline,
+  X,
 } from 'lucide-react';
 import type {BluetoothPrinterState} from '../hooks/useBluetoothPrinter';
 import type {
@@ -35,10 +36,10 @@ import type {
 } from '../types/thermer';
 import {downloadReceiptPng} from '../utils/receiptCanvas';
 import {
+  alignReceiptColons,
   DEFAULT_IMAGE_MARGIN_BOTTOM,
   DEFAULT_IMAGE_MARGIN_TOP,
   DEFAULT_IMAGE_SIZE,
-  formatEntriesWithAlignedColons,
   formatRowNumber,
   getPaperCharWidth,
 } from '../utils/thermerParser';
@@ -96,12 +97,49 @@ export function ReceiptEditorView({
     return 'Inconsolata';
   });
   const [pngBusy, setPngBusy] = useState(false);
+  const [editorNotice, setEditorNotice] = useState<{
+    tone: 'success' | 'info';
+    text: string;
+  } | null>(null);
   const [actionMessage, setActionMessage] = useState<{
     tone: 'success' | 'error';
     text: string;
   } | null>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const activeLogoEntryIdRef = useRef<number | null>(null);
+
+  const handleAlignColons = () => {
+    setActionMessage(null);
+    const {entries: aligned, alignedCount, colonColumn} = alignReceiptColons(
+      entries,
+      getPaperCharWidth(paperWidth),
+    );
+    if (alignedCount < 2) {
+      setEditorNotice({
+        tone: 'info',
+        text: 'Tidak ditemukan minimal 2 baris rata kiri berformat "label : nilai" untuk disejajarkan.',
+      });
+      return;
+    }
+    const changed = aligned.some(
+      (row, i) =>
+        row.text !== entries[i]?.text ||
+        row.kind !== entries[i]?.kind ||
+        row.align !== entries[i]?.align,
+    );
+    if (changed) {
+      onReplaceEntries(aligned);
+      setEditorNotice({
+        tone: 'success',
+        text: `${alignedCount} baris tanda titik dua (:) berhasil disejajarkan di kolom ${colonColumn}.`,
+      });
+    } else {
+      setEditorNotice({
+        tone: 'success',
+        text: `Semua ${alignedCount} baris titik dua (:) sudah sejajar rapi di kolom ${colonColumn}.`,
+      });
+    }
+  };
 
   const handleAdd = (kind: EntryKind) => {
     const newId = onAddEntry(kind);
@@ -260,31 +298,8 @@ export function ReceiptEditorView({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  const aligned = formatEntriesWithAlignedColons(
-                    entries,
-                    getPaperCharWidth(paperWidth),
-                  );
-                  const changed = aligned.some(
-                    (row, i) =>
-                      row.text !== entries[i]?.text ||
-                      row.kind !== entries[i]?.kind ||
-                      row.align !== entries[i]?.align,
-                  );
-                  if (changed) {
-                    onReplaceEntries(aligned);
-                    setActionMessage({
-                      tone: 'success',
-                      text: 'Tanda titik dua (:) sudah dirapikan langsung di ruang edit dan pratinjau.',
-                    });
-                  } else {
-                    setActionMessage({
-                      tone: 'error',
-                      text: 'Tidak ditemukan 2 baris berurutan dengan format "label : nilai" yang perlu dirapikan.',
-                    });
-                  }
-                }}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800 whitespace-nowrap"
+                onClick={handleAlignColons}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-medium text-blue-800 transition-colors hover:bg-blue-100 whitespace-nowrap"
               >
                 <AlignJustify className="h-3.5 w-3.5" aria-hidden="true" />
                 Rapikan Titik Dua (:)
@@ -294,6 +309,32 @@ export function ReceiptEditorView({
               </p>
             </div>
           </div>
+
+          {editorNotice && (
+            <div
+              role="status"
+              className={`flex items-start justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed ${
+                editorNotice.tone === 'success'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-amber-200 bg-amber-50 text-amber-950'
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                {editorNotice.tone === 'success' && (
+                  <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
+                )}
+                <span>{editorNotice.text}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditorNotice(null)}
+                aria-label="Tutup pemberitahuan"
+                className="rounded p-0.5 opacity-70 hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
 
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
             {entries.length === 0 ? (
@@ -348,24 +389,39 @@ export function ReceiptEditorView({
                             </span>
                           )}
 
-                          {entry.kind === 'two_column' && (
-                            <div className="flex items-baseline justify-between gap-3">
-                              <span
-                                className={`truncate ${
-                                  entry.leftBold ? 'font-bold' : ''
-                                }`}
+                          {entry.kind === 'two_column' && (() => {
+                            const leftAlign = entry.leftAlign ?? 0;
+                            const rightAlign = entry.rightAlign ?? 2;
+                            const alignCls = (a: ReceiptAlign) =>
+                              a === 1 ? 'text-center' : a === 2 ? 'text-right' : 'text-left';
+                            const isDefaultSplit = leftAlign === 0 && rightAlign === 2;
+                            return (
+                              <div
+                                className={
+                                  isDefaultSplit
+                                    ? 'flex items-baseline justify-between gap-3'
+                                    : 'grid grid-cols-2 items-baseline gap-3'
+                                }
                               >
-                                {entry.leftText || '(kolom kiri kosong)'}
-                              </span>
-                              <span
-                                className={`shrink-0 tabular-nums ${
-                                  entry.rightBold ? 'font-bold' : ''
-                                }`}
-                              >
-                                {entry.rightText || '(kanan)'}
-                              </span>
-                            </div>
-                          )}
+                                <span
+                                  className={`truncate whitespace-pre ${alignCls(leftAlign)} ${
+                                    entry.leftBold ? 'font-bold' : ''
+                                  }`}
+                                >
+                                  {entry.leftText || '(kolom kiri kosong)'}
+                                </span>
+                                <span
+                                  className={`truncate whitespace-pre tabular-nums ${
+                                    isDefaultSplit ? 'shrink-0' : ''
+                                  } ${alignCls(rightAlign)} ${
+                                    entry.rightBold ? 'font-bold' : ''
+                                  }`}
+                                >
+                                  {entry.rightText || '(kanan)'}
+                                </span>
+                              </div>
+                            );
+                          })()}
 
                           {entry.kind === 'text' && (
                             <div
@@ -533,85 +589,176 @@ export function ReceiptEditorView({
                                   );
                                 })}
                               </div>
+
+                              {entry.text.includes(':') && (
+                                <button
+                                  type="button"
+                                  onClick={handleAlignColons}
+                                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-medium text-blue-800 transition-colors hover:bg-blue-100 whitespace-nowrap"
+                                >
+                                  <AlignJustify className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Sejajarkan (:)
+                                </button>
+                              )}
                             </div>
                           </div>
                         )}
 
-                        {entry.kind === 'two_column' && (
-                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                            <div className="space-y-1.5">
-                              <div className="flex items-center justify-between">
-                                <label
-                                  htmlFor={`edit-left-${entry.id}`}
-                                  className="text-xs font-medium text-slate-600"
-                                >
-                                  Kolom Kiri
-                                </label>
-                                <button
-                                  type="button"
-                                  aria-label={`Tebal kolom kiri baris ${lineNo}`}
-                                  aria-pressed={entry.leftBold}
-                                  onClick={() =>
-                                    onUpdateEntry(entry.id, {leftBold: !entry.leftBold})
-                                  }
-                                  className={`inline-flex h-7 items-center gap-1 rounded px-2 text-xs font-medium ${
-                                    entry.leftBold
-                                      ? 'bg-blue-100 text-blue-800'
-                                      : 'bg-slate-100 text-slate-600 hover:text-slate-900'
-                                  }`}
-                                >
-                                  <Bold className="h-3 w-3" aria-hidden="true" />
-                                  B
-                                </button>
-                              </div>
-                              <input
-                                id={`edit-left-${entry.id}`}
-                                type="text"
-                                value={entry.leftText}
-                                onChange={(event) =>
-                                  onUpdateEntry(entry.id, {leftText: event.target.value})
-                                }
-                                placeholder="Nama item / label"
-                                className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                              />
-                            </div>
+                        {entry.kind === 'two_column' && (() => {
+                          const leftAlign = entry.leftAlign ?? 0;
+                          const rightAlign = entry.rightAlign ?? 2;
+                          const inputAlignCls = (a: ReceiptAlign) =>
+                            a === 1 ? 'text-center' : a === 2 ? 'text-right' : 'text-left';
 
-                            <div className="space-y-1.5">
-                              <div className="flex items-center justify-between">
-                                <label
-                                  htmlFor={`edit-right-${entry.id}`}
-                                  className="text-xs font-medium text-slate-600"
-                                >
-                                  Kolom Kanan
-                                </label>
-                                <button
-                                  type="button"
-                                  aria-label={`Tebal kolom kanan baris ${lineNo}`}
-                                  aria-pressed={entry.rightBold}
-                                  onClick={() =>
-                                    onUpdateEntry(entry.id, {rightBold: !entry.rightBold})
+                          return (
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                              <div className="space-y-1.5">
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <label
+                                    htmlFor={`edit-left-${entry.id}`}
+                                    className="text-xs font-medium text-slate-600"
+                                  >
+                                    Kolom Kiri
+                                  </label>
+                                  <div className="flex items-center gap-1">
+                                    <div
+                                      role="group"
+                                      aria-label={`Posisi teks kolom kiri baris ${lineNo}`}
+                                      className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5"
+                                    >
+                                      {([0, 1, 2] as ReceiptAlign[]).map((a) => {
+                                        const Icon =
+                                          a === 0 ? AlignLeft : a === 1 ? AlignCenter : AlignRight;
+                                        const label =
+                                          a === 0
+                                            ? 'Kolom kiri rata kiri'
+                                            : a === 1
+                                              ? 'Kolom kiri rata tengah'
+                                              : 'Kolom kiri rata kanan';
+                                        return (
+                                          <button
+                                            key={a}
+                                            type="button"
+                                            title={label}
+                                            aria-label={label}
+                                            aria-pressed={leftAlign === a}
+                                            onClick={() =>
+                                              onUpdateEntry(entry.id, {leftAlign: a})
+                                            }
+                                            className={`inline-flex h-6 w-7 items-center justify-center rounded transition-colors ${
+                                              leftAlign === a
+                                                ? 'bg-white text-blue-700 shadow-sm'
+                                                : 'text-slate-600 hover:text-slate-900'
+                                            }`}
+                                          >
+                                            <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      aria-label={`Tebal kolom kiri baris ${lineNo}`}
+                                      aria-pressed={entry.leftBold}
+                                      onClick={() =>
+                                        onUpdateEntry(entry.id, {leftBold: !entry.leftBold})
+                                      }
+                                      className={`inline-flex h-7 items-center gap-1 rounded px-2 text-xs font-medium ${
+                                        entry.leftBold
+                                          ? 'bg-blue-100 text-blue-800'
+                                          : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                                      }`}
+                                    >
+                                      <Bold className="h-3 w-3" aria-hidden="true" />
+                                      B
+                                    </button>
+                                  </div>
+                                </div>
+                                <input
+                                  id={`edit-left-${entry.id}`}
+                                  type="text"
+                                  value={entry.leftText}
+                                  onChange={(event) =>
+                                    onUpdateEntry(entry.id, {leftText: event.target.value})
                                   }
-                                  className={`inline-flex h-7 items-center gap-1 rounded px-2 text-xs font-medium ${
-                                    entry.rightBold
-                                      ? 'bg-blue-100 text-blue-800'
-                                      : 'bg-slate-100 text-slate-600 hover:text-slate-900'
-                                  }`}
-                                >
-                                  <Bold className="h-3 w-3" aria-hidden="true" />
-                                  B
-                                </button>
+                                  placeholder="Nama item / label"
+                                  className={`min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100 ${inputAlignCls(leftAlign)}`}
+                                />
                               </div>
-                              <input
-                                id={`edit-right-${entry.id}`}
-                                type="text"
-                                value={entry.rightText}
-                                onChange={(event) =>
-                                  onUpdateEntry(entry.id, {rightText: event.target.value})
-                                }
-                                placeholder="Harga / nilai"
-                                className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-right font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                              />
-                            </div>
+
+                              <div className="space-y-1.5">
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <label
+                                    htmlFor={`edit-right-${entry.id}`}
+                                    className="text-xs font-medium text-slate-600"
+                                  >
+                                    Kolom Kanan
+                                  </label>
+                                  <div className="flex items-center gap-1">
+                                    <div
+                                      role="group"
+                                      aria-label={`Posisi teks kolom kanan baris ${lineNo}`}
+                                      className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5"
+                                    >
+                                      {([0, 1, 2] as ReceiptAlign[]).map((a) => {
+                                        const Icon =
+                                          a === 0 ? AlignLeft : a === 1 ? AlignCenter : AlignRight;
+                                        const label =
+                                          a === 0
+                                            ? 'Kolom kanan rata kiri'
+                                            : a === 1
+                                              ? 'Kolom kanan rata tengah'
+                                              : 'Kolom kanan rata kanan';
+                                        return (
+                                          <button
+                                            key={a}
+                                            type="button"
+                                            title={label}
+                                            aria-label={label}
+                                            aria-pressed={rightAlign === a}
+                                            onClick={() =>
+                                              onUpdateEntry(entry.id, {rightAlign: a})
+                                            }
+                                            className={`inline-flex h-6 w-7 items-center justify-center rounded transition-colors ${
+                                              rightAlign === a
+                                                ? 'bg-white text-blue-700 shadow-sm'
+                                                : 'text-slate-600 hover:text-slate-900'
+                                            }`}
+                                          >
+                                            <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      aria-label={`Tebal kolom kanan baris ${lineNo}`}
+                                      aria-pressed={entry.rightBold}
+                                      onClick={() =>
+                                        onUpdateEntry(entry.id, {rightBold: !entry.rightBold})
+                                      }
+                                      className={`inline-flex h-7 items-center gap-1 rounded px-2 text-xs font-medium ${
+                                        entry.rightBold
+                                          ? 'bg-blue-100 text-blue-800'
+                                          : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                                      }`}
+                                    >
+                                      <Bold className="h-3 w-3" aria-hidden="true" />
+                                      B
+                                    </button>
+                                  </div>
+                                </div>
+                                <input
+                                  id={`edit-right-${entry.id}`}
+                                  type="text"
+                                  value={entry.rightText}
+                                  onChange={(event) =>
+                                    onUpdateEntry(entry.id, {rightText: event.target.value})
+                                  }
+                                  placeholder="Harga / nilai"
+                                  className={`min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100 ${inputAlignCls(rightAlign)}`}
+                                />
+                              </div>
 
                             <div className="sm:col-span-2 flex flex-wrap items-center gap-2 pt-1">
                               <span className="text-xs font-medium text-slate-600">
@@ -647,7 +794,8 @@ export function ReceiptEditorView({
                               </div>
                             </div>
                           </div>
-                        )}
+                          );
+                        })()}
 
                         {entry.kind === 'divider' && (
                           <div className="flex flex-wrap items-center gap-2">

@@ -169,25 +169,59 @@ export function ReceiptPreviewPaper({
                 }
 
                 if (entry.kind === 'two_column') {
+                  const leftAlign = entry.leftAlign ?? 0;
+                  const rightAlign = entry.rightAlign ?? 2;
+                  const isDefaultSplit = leftAlign === 0 && rightAlign === 2;
+                  const colAlignClass = (a: 0 | 1 | 2) =>
+                    a === 1 ? 'text-center' : a === 2 ? 'text-right' : 'text-left';
+
+                  if (isDefaultSplit) {
+                    return (
+                      <div
+                        key={entry.id}
+                        className={`flex items-baseline justify-between gap-2 ${sizeMarginClass}`}
+                      >
+                        <span
+                          className={`min-w-0 text-left origin-left ${transformClass} ${
+                            entry.leftBold ? 'font-bold' : 'font-normal'
+                          } ${entry.underline ? 'underline' : ''}`}
+                        >
+                          {entry.leftText || '\u00A0'}
+                        </span>
+                        <span
+                          className={`shrink-0 text-right tabular-nums origin-right ${transformClass} ${
+                            entry.rightBold ? 'font-bold' : 'font-normal'
+                          } ${entry.underline ? 'underline' : ''}`}
+                        >
+                          {entry.rightText || '\u00A0'}
+                        </span>
+                      </div>
+                    );
+                  }
+
                   return (
                     <div
                       key={entry.id}
-                      className={`flex items-baseline justify-between gap-2 ${sizeMarginClass}`}
+                      className={`grid grid-cols-2 items-baseline gap-2 ${sizeMarginClass}`}
                     >
-                      <span
-                        className={`min-w-0 text-left origin-left ${transformClass} ${
-                          entry.leftBold ? 'font-bold' : 'font-normal'
-                        } ${entry.underline ? 'underline' : ''}`}
-                      >
-                        {entry.leftText || '\u00A0'}
-                      </span>
-                      <span
-                        className={`shrink-0 text-right tabular-nums origin-right ${transformClass} ${
-                          entry.rightBold ? 'font-bold' : 'font-normal'
-                        } ${entry.underline ? 'underline' : ''}`}
-                      >
-                        {entry.rightText || '\u00A0'}
-                      </span>
+                      <div className={`min-w-0 ${colAlignClass(leftAlign)}`}>
+                        <span
+                          className={`${transformClass} ${getOriginClass(leftAlign)} ${
+                            entry.leftBold ? 'font-bold' : 'font-normal'
+                          } ${entry.underline ? 'underline' : ''}`}
+                        >
+                          {entry.leftText || '\u00A0'}
+                        </span>
+                      </div>
+                      <div className={`min-w-0 tabular-nums ${colAlignClass(rightAlign)}`}>
+                        <span
+                          className={`${transformClass} ${getOriginClass(rightAlign)} ${
+                            entry.rightBold ? 'font-bold' : 'font-normal'
+                          } ${entry.underline ? 'underline' : ''}`}
+                        >
+                          {entry.rightText || '\u00A0'}
+                        </span>
+                      </div>
                     </div>
                   );
                 }

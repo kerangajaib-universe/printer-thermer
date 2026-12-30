@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  alignTextInWidth,
   formatEntriesWithAlignedColons,
   formatRowNumber,
   formatTwoColumnLine,
@@ -341,4 +342,63 @@ test('formatEntriesWithAlignedColons aligns two_column rows that use colon marke
   assert.equal(aligned[1].kind, 'text');
   assert.equal(aligned[0].text, 'Jenis BBM : PERTALITE');
   assert.equal(aligned[1].text, 'Volume    : 10.00 L');
+});
+
+test('formatEntriesWithAlignedColons aligns multi-line blocks and keeps one column across dividers', () => {
+  const entries = [
+    parseSavedEntryRow({
+      _id: 1,
+      savedlistid: 1,
+      align: 0,
+      content: 'SPBU PERTAMINA\nShift: 1\nNo. Trans: 12345',
+    }),
+    parseSavedEntryRow({_id: 2, savedlistid: 1, content: '---'}),
+    parseSavedEntryRow({
+      _id: 3,
+      savedlistid: 1,
+      align: 0,
+      content: 'Pulau/Pompa: 2',
+    }),
+    {
+      ...parseSavedEntryRow({
+        _id: 4,
+        savedlistid: 1,
+        align: 0,
+        content: 'Volume: 10.00 L',
+      }),
+      size: 'double_height' as const,
+    },
+  ];
+  const aligned = formatEntriesWithAlignedColons(entries, 32);
+  const lines0 = aligned[0].text.split('\n');
+  assert.equal(lines0[0], 'SPBU PERTAMINA');
+  assert.equal(lines0[1], 'Shift       : 1');
+  assert.equal(lines0[2], 'No. Trans   : 12345');
+  assert.equal(aligned[2].text, 'Pulau/Pompa : 2');
+  assert.equal(aligned[3].text, 'Volume      : 10.00 L');
+  // All colons sit at index 12 across the whole receipt
+  assert.equal(lines0[1].indexOf(':'), 12);
+  assert.equal(lines0[2].indexOf(':'), 12);
+  assert.equal(aligned[2].text.indexOf(':'), 12);
+  assert.equal(aligned[3].text.indexOf(':'), 12);
+});
+
+test('alignTextInWidth and buildEscPosBytes support independent left/center/right alignment per column', () => {
+  assert.equal(alignTextInWidth('ITEM', 10, 0), 'ITEM      ');
+  assert.equal(alignTextInWidth('ITEM', 10, 1), '   ITEM   ');
+  assert.equal(alignTextInWidth('ITEM', 10, 2), '      ITEM');
+
+  const row = {
+    ...parseSavedEntryRow({
+      _id: 1,
+      savedlistid: 1,
+      content: JSON.stringify({ltext: 'KIRI', rtext: 'KANAN'}),
+    }),
+    leftAlign: 1 as const,
+    rightAlign: 0 as const,
+  };
+  const escText = new TextDecoder('latin1').decode(buildEscPosBytes([row], '50mm'));
+  // 50mm = 32 chars -> 16 + 16 (separated by ESC E bold command between columns)
+  assert.ok(escText.includes('      KIRI      '));
+  assert.ok(escText.includes('KANAN           '));
 });

@@ -256,6 +256,31 @@ export function formatTwoColumnLine(
   return `${left} ${right}`;
 }
 
+/**
+ * Align text within a fixed monospace column width (0 = left, 1 = center, 2 = right).
+ */
+export function alignTextInWidth(
+  text: string,
+  width: number,
+  align: ReceiptAlign,
+): string {
+  const safe = text ?? '';
+  const safeW = Math.max(1, Math.floor(width));
+  if (safe.length >= safeW) {
+    return safe;
+  }
+  const spare = safeW - safe.length;
+  if (align === 2) {
+    return `${' '.repeat(spare)}${safe}`;
+  }
+  if (align === 1) {
+    const leftPad = Math.floor(spare / 2);
+    const rightPad = spare - leftPad;
+    return `${' '.repeat(leftPad)}${safe}${' '.repeat(rightPad)}`;
+  }
+  return `${safe}${' '.repeat(spare)}`;
+}
+
 export function getPaperCharWidth(paperWidth: '50mm' | '80mm'): number {
   return paperWidth === '80mm' ? 48 : 32;
 }
@@ -269,27 +294,29 @@ interface ColonParts {
   value: string;
 }
 
+function parseColonLine(rawLine: string): ColonParts | null {
+  const match = rawLine.match(/^([^:\n]{1,24}?)\s*:\s*(.*)$/);
+  if (!match) return null;
+  const label = match[1].trim();
+  const value = match[2].trim();
+  if (!label) return null;
+  if (/^\d+$/.test(label)) return null; // skip standalone timestamps like 12:30
+  if (/^https?$/i.test(label)) return null; // skip URLs like https://
+  return {label, value};
+}
+
 /**
- * Extract `label : value` from a left-aligned receipt row while avoiding
- * standalone timestamps (e.g. "14:30:05") or URLs ("https://...").
+ * Extract `label : value` from a single-line left-aligned receipt entry while
+ * avoiding standalone timestamps (e.g. "14:30:05") or URLs ("https://...").
  */
 export function parseColonParts(entry: ThermerEntry): ColonParts | null {
   const size = entry.size ?? 'normal';
-  if (size !== 'normal') return null;
+  if (size === 'double_both') return null;
 
   if (entry.kind === 'text') {
     if (entry.align !== 0) return null;
-    const raw = entry.text;
-    // Skip multi-line text blocks so individual lines stay predictable.
-    if (raw.includes('\n')) return null;
-    const match = raw.match(/^([^:]{1,22}?)\s*:\s*(.*)$/);
-    if (!match) return null;
-    const label = match[1].trim();
-    const value = match[2].trim();
-    if (!label) return null;
-    if (/^\d+$/.test(label)) return null; // skip time like 12:30
-    if (/^https?$/i.test(label)) return null; // skip URLs
-    return {label, value};
+    if (entry.text.includes('\n')) return null;
+    return parseColonLine(entry.text);
   }
 
   if (entry.kind === 'two_column') {
@@ -298,75 +325,134 @@ export function parseColonParts(entry: ThermerEntry): ColonParts | null {
     if (!left) return null;
     if (left.endsWith(':')) {
       const label = left.slice(0, -1).trim();
-      if (!label || label.length > 22) return null;
+      if (!label || label.length > 24) return null;
       return {label, value: right};
     }
     if (right.startsWith(':')) {
-      if (left.length > 22) return null;
+      if (left.length > 24) return null;
       return {label: left, value: right.slice(1).trim()};
+    }
+    if (!right) {
+      return parseColonLine(left);
     }
   }
 
   return null;
 }
 
+export interface AlignColonsResult {
+  entries: ThermerEntry[];
+  alignedCount: number;
+  colonColumn: number;
+}
+
 /**
- * Align `:` separators across contiguous groups of 2 or more `label : value`
- * rows so every colon lines up at the exact same monospace column.
+ * Align `:` separators across all left-aligned `label : value` rows (including
+ * multi-line text blocks, double-height rows, and colon-marked 2-column rows)
+ * so every colon across the receipt sits at one consistent vertical column.
+ */
+export function alignReceiptColons(
+  entries: ThermerEntry[],
+  maxCharWidth: number = 32,
+): AlignColonsResult {
+  const result = entries.map((e) => ({...e}));
+
+  interface SingleTarget {
+    type: 'entry';
+    index: number;
+    parts: ColonParts;
+  }
+  interface MultiLineTarget {
+    type: 'line';
+    index: number;
+    lineIndex: number;
+    parts: ColonParts;
+  }
+
+  const targets: Array<SingleTarget | MultiLineTarget> = [];
+
+  for (let i = 0; i < result.length; i += 1) {
+    const entry = result[i];
+    const size = entry.size ?? 'normal';
+    if (size === 'double_both') continue;
+
+    if (entry.kind === 'text' && entry.align === 0 && entry.text.includes('\n')) {
+      const lines = entry.text.split('\n');
+      for (let li = 0; li < lines.length; li += 1) {
+        const parts = parseColonLine(lines[li]);
+        if (parts) {
+          targets.push({type: 'line', index: i, lineIndex: li, parts});
+        }
+      }
+      continue;
+    }
+
+    const parts = parseColonParts(entry);
+    if (parts) {
+      targets.push({type: 'entry', index: i, parts});
+    }
+  }
+
+  if (targets.length < 2) {
+    return {entries: result, alignedCount: 0, colonColumn: 0};
+  }
+
+  const rawMaxLabel = Math.max(...targets.map((t) => t.parts.label.length));
+  // Keep room for " : " plus reasonable value width on narrow thermal paper.
+  const maxAllowedLabel = Math.max(4, maxCharWidth - 8);
+  const padLabelLen = Math.min(rawMaxLabel, maxAllowedLabel);
+
+  const lineBuffers = new Map<number, string[]>();
+
+  const formatLine = (parts: ColonParts) => {
+    const paddedLabel =
+      parts.label.length < padLabelLen
+        ? parts.label.padEnd(padLabelLen, ' ')
+        : parts.label;
+    return parts.value ? `${paddedLabel} : ${parts.value}` : `${paddedLabel} :`;
+  };
+
+  for (const target of targets) {
+    const formatted = formatLine(target.parts);
+    if (target.type === 'line') {
+      let buf = lineBuffers.get(target.index);
+      if (!buf) {
+        buf = result[target.index].text.split('\n');
+        lineBuffers.set(target.index, buf);
+      }
+      buf[target.lineIndex] = formatted;
+    } else {
+      const entry = result[target.index];
+      if (entry.kind === 'text') {
+        entry.text = formatted;
+      } else if (entry.kind === 'two_column') {
+        entry.kind = 'text';
+        entry.align = 0;
+        entry.bold = entry.leftBold || entry.rightBold;
+        entry.text = formatted;
+      }
+    }
+  }
+
+  for (const [entryIndex, buf] of lineBuffers.entries()) {
+    result[entryIndex].text = buf.join('\n');
+  }
+
+  return {
+    entries: result,
+    alignedCount: targets.length,
+    colonColumn: padLabelLen + 2, // 1-indexed column position of ':'
+  };
+}
+
+/**
+ * Convenience wrapper returning aligned entries only.
  */
 export function formatEntriesWithAlignedColons(
   entries: ThermerEntry[],
   maxCharWidth: number = 32,
 ): ThermerEntry[] {
-  const result = entries.map((e) => ({...e}));
-  let i = 0;
-
-  while (i < result.length) {
-    const parsedStart = parseColonParts(result[i]);
-    if (!parsedStart) {
-      i += 1;
-      continue;
-    }
-
-    const group: Array<{index: number; parts: ColonParts}> = [];
-    while (i < result.length) {
-      const parts = parseColonParts(result[i]);
-      if (!parts) break;
-      group.push({index: i, parts});
-      i += 1;
-    }
-
-    // Only align when there are at least 2 consecutive colon rows to line up.
-    if (group.length < 2) {
-      continue;
-    }
-
-    const rawMaxLabel = Math.max(...group.map((g) => g.parts.label.length));
-    // Keep room for " : " plus reasonable value width on narrow thermal paper.
-    const maxAllowedLabel = Math.max(4, maxCharWidth - 8);
-    const padLabelLen = Math.min(rawMaxLabel, maxAllowedLabel);
-
-    for (const item of group) {
-      const paddedLabel =
-        item.parts.label.length < padLabelLen
-          ? item.parts.label.padEnd(padLabelLen, ' ')
-          : item.parts.label;
-      const entry = result[item.index];
-      const alignedText = item.parts.value
-        ? `${paddedLabel} : ${item.parts.value}`
-        : `${paddedLabel} :`;
-
-      if (entry.kind === 'text') {
-        entry.text = alignedText;
-      } else if (entry.kind === 'two_column') {
-        entry.kind = 'text';
-        entry.align = 0;
-        entry.bold = entry.leftBold || entry.rightBold;
-        entry.text = alignedText;
-      }
-    }
-  }
-
-  return result;
+  return alignReceiptColons(entries, maxCharWidth).entries;
 }
+
 
