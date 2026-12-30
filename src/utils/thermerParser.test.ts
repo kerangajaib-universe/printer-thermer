@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  formatEntriesWithAlignedColons,
   formatRowNumber,
   formatTwoColumnLine,
   isNumericByteMapJson,
@@ -213,4 +214,58 @@ test('KNOWN_PRINTER_SERVICES includes all required thermal BLE service UUIDs', (
   for (const uuid of required) {
     assert.ok(KNOWN_PRINTER_SERVICES.includes(uuid), `Missing UUID ${uuid}`);
   }
+});
+
+test('formatEntriesWithAlignedColons aligns consecutive label:value rows and preserves timestamps/totals', () => {
+  const entries = [
+    parseSavedEntryRow({_id: 1, savedlistid: 1, content: 'Telp: 0812-3456-7890', align: 1}),
+    parseSavedEntryRow({_id: 2, savedlistid: 1, content: 'Shift : 1', align: 0}),
+    parseSavedEntryRow({_id: 3, savedlistid: 1, content: 'No. Trans: 492011', align: 0}),
+    parseSavedEntryRow({_id: 4, savedlistid: 1, content: 'Pulau/Pompa   : 2', align: 0}),
+    parseSavedEntryRow({_id: 5, savedlistid: 1, content: 'Waktu : 29/12/2026 14:30', align: 0}),
+    parseSavedEntryRow({_id: 6, savedlistid: 1, content: '---'}),
+    parseSavedEntryRow({
+      _id: 7,
+      savedlistid: 1,
+      content: JSON.stringify({ltext: 'TOTAL', rtext: 'Rp 100.000', lbold: 1, rbold: 1}),
+    }),
+  ];
+
+  const aligned = formatEntriesWithAlignedColons(entries, 32);
+  // Centered row untouched
+  assert.equal(aligned[0].text, 'Telp: 0812-3456-7890');
+  // Every colon in rows 1..4 should sit at the exact same index (12 = "Pulau/Pompa ".length)
+  const colonIdx = aligned[1].text.indexOf(':');
+  assert.equal(colonIdx, 12);
+  assert.equal(aligned[2].text.indexOf(':'), colonIdx);
+  assert.equal(aligned[3].text.indexOf(':'), colonIdx);
+  assert.equal(aligned[4].text.indexOf(':'), colonIdx);
+  assert.equal(aligned[4].text, 'Waktu       : 29/12/2026 14:30');
+  // Standard two-column TOTAL stays two_column
+  assert.equal(aligned[6].kind, 'two_column');
+
+  // ESC/POS output also includes the aligned colon text
+  const escText = new TextDecoder('latin1').decode(buildEscPosBytes(entries, '50mm'));
+  assert.ok(escText.includes('Shift       : 1'));
+  assert.ok(escText.includes('Pulau/Pompa : 2'));
+});
+
+test('formatEntriesWithAlignedColons aligns two_column rows that use colon markers', () => {
+  const entries = [
+    parseSavedEntryRow({
+      _id: 1,
+      savedlistid: 1,
+      content: JSON.stringify({ltext: 'Jenis BBM', rtext: ': PERTALITE'}),
+    }),
+    parseSavedEntryRow({
+      _id: 2,
+      savedlistid: 1,
+      content: JSON.stringify({ltext: 'Volume:', rtext: '10.00 L'}),
+    }),
+  ];
+  const aligned = formatEntriesWithAlignedColons(entries, 32);
+  assert.equal(aligned[0].kind, 'text');
+  assert.equal(aligned[1].kind, 'text');
+  assert.equal(aligned[0].text, 'Jenis BBM : PERTALITE');
+  assert.equal(aligned[1].text, 'Volume    : 10.00 L');
 });

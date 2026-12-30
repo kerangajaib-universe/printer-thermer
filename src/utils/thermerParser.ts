@@ -259,3 +259,114 @@ export function formatTwoColumnLine(
 export function getPaperCharWidth(paperWidth: '50mm' | '80mm'): number {
   return paperWidth === '80mm' ? 48 : 32;
 }
+
+export const DEFAULT_IMAGE_SIZE = 45;
+export const DEFAULT_IMAGE_MARGIN_TOP = 8;
+export const DEFAULT_IMAGE_MARGIN_BOTTOM = 8;
+
+interface ColonParts {
+  label: string;
+  value: string;
+}
+
+/**
+ * Extract `label : value` from a left-aligned receipt row while avoiding
+ * standalone timestamps (e.g. "14:30:05") or URLs ("https://...").
+ */
+export function parseColonParts(entry: ThermerEntry): ColonParts | null {
+  const size = entry.size ?? 'normal';
+  if (size !== 'normal') return null;
+
+  if (entry.kind === 'text') {
+    if (entry.align !== 0) return null;
+    const raw = entry.text;
+    // Skip multi-line text blocks so individual lines stay predictable.
+    if (raw.includes('\n')) return null;
+    const match = raw.match(/^([^:]{1,22}?)\s*:\s*(.*)$/);
+    if (!match) return null;
+    const label = match[1].trim();
+    const value = match[2].trim();
+    if (!label) return null;
+    if (/^\d+$/.test(label)) return null; // skip time like 12:30
+    if (/^https?$/i.test(label)) return null; // skip URLs
+    return {label, value};
+  }
+
+  if (entry.kind === 'two_column') {
+    const left = entry.leftText.trim();
+    const right = entry.rightText.trim();
+    if (!left) return null;
+    if (left.endsWith(':')) {
+      const label = left.slice(0, -1).trim();
+      if (!label || label.length > 22) return null;
+      return {label, value: right};
+    }
+    if (right.startsWith(':')) {
+      if (left.length > 22) return null;
+      return {label: left, value: right.slice(1).trim()};
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Align `:` separators across contiguous groups of 2 or more `label : value`
+ * rows so every colon lines up at the exact same monospace column.
+ */
+export function formatEntriesWithAlignedColons(
+  entries: ThermerEntry[],
+  maxCharWidth: number = 32,
+): ThermerEntry[] {
+  const result = entries.map((e) => ({...e}));
+  let i = 0;
+
+  while (i < result.length) {
+    const parsedStart = parseColonParts(result[i]);
+    if (!parsedStart) {
+      i += 1;
+      continue;
+    }
+
+    const group: Array<{index: number; parts: ColonParts}> = [];
+    while (i < result.length) {
+      const parts = parseColonParts(result[i]);
+      if (!parts) break;
+      group.push({index: i, parts});
+      i += 1;
+    }
+
+    // Only align when there are at least 2 consecutive colon rows to line up.
+    if (group.length < 2) {
+      continue;
+    }
+
+    const rawMaxLabel = Math.max(...group.map((g) => g.parts.label.length));
+    // Keep room for " : " plus reasonable value width on narrow thermal paper.
+    const maxAllowedLabel = Math.max(4, maxCharWidth - 8);
+    const padLabelLen = Math.min(rawMaxLabel, maxAllowedLabel);
+
+    for (const item of group) {
+      const paddedLabel =
+        item.parts.label.length < padLabelLen
+          ? item.parts.label.padEnd(padLabelLen, ' ')
+          : item.parts.label;
+      const entry = result[item.index];
+      const alignedText = item.parts.value
+        ? `${paddedLabel} : ${item.parts.value}`
+        : `${paddedLabel} :`;
+
+      if (entry.kind === 'text') {
+        entry.text = alignedText;
+      } else if (entry.kind === 'two_column') {
+        entry.kind = 'text';
+        entry.align = 0;
+        entry.bold = entry.leftBold || entry.rightBold;
+        entry.text = alignedText;
+      }
+    }
+  }
+
+  return result;
+}
+

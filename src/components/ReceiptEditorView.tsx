@@ -33,7 +33,12 @@ import type {
   ThermerReceipt,
 } from '../types/thermer';
 import {downloadReceiptPng} from '../utils/receiptCanvas';
-import {formatRowNumber} from '../utils/thermerParser';
+import {
+  DEFAULT_IMAGE_MARGIN_BOTTOM,
+  DEFAULT_IMAGE_MARGIN_TOP,
+  DEFAULT_IMAGE_SIZE,
+  formatRowNumber,
+} from '../utils/thermerParser';
 import {ReceiptPreviewPaper} from './ReceiptPreviewPaper';
 
 const RECEIPT_FONT_STORAGE_KEY = 'thermer_web_receipt_font';
@@ -297,11 +302,11 @@ export function ReceiptEditorView({
                           )}
 
                           {entry.kind === 'image' && (
-                            <span className="inline-flex items-center gap-2 text-xs text-slate-600">
+                            <span className="inline-flex items-center gap-2 text-xs text-slate-600 tabular-nums">
                               <ImageIcon className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
                               {entry.imageDataUrl
-                                ? 'Gambar / Logo terpasang'
-                                : '[Placeholder Logo / Gambar]'}
+                                ? `Gambar / Logo terpasang · ${entry.imageSize ?? DEFAULT_IMAGE_SIZE}%`
+                                : `[Placeholder Logo / Gambar] · ${entry.imageSize ?? DEFAULT_IMAGE_SIZE}%`}
                             </span>
                           )}
 
@@ -635,42 +640,178 @@ export function ReceiptEditorView({
                         )}
 
                         {entry.kind === 'image' && (
-                          <div className="flex flex-wrap items-center gap-4">
-                            {entry.imageDataUrl ? (
-                              <img
-                                src={entry.imageDataUrl}
-                                alt="Pratinjau logo"
-                                className="h-16 w-16 rounded-lg border border-slate-200 bg-slate-50 object-contain p-1"
-                              />
-                            ) : (
-                              <div className="flex h-16 w-16 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 text-slate-400">
-                                <ImageIcon className="h-6 w-6" aria-hidden="true" />
-                              </div>
-                            )}
+                          <div className="space-y-4">
+                            <div className="flex flex-wrap items-center gap-4">
+                              {entry.imageDataUrl ? (
+                                <img
+                                  src={entry.imageDataUrl}
+                                  alt="Pratinjau logo"
+                                  className="h-16 w-16 rounded-lg border border-slate-200 bg-slate-50 object-contain p-1"
+                                />
+                              ) : (
+                                <div className="flex h-16 w-16 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 text-slate-400">
+                                  <ImageIcon className="h-6 w-6" aria-hidden="true" />
+                                </div>
+                              )}
 
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  activeLogoEntryIdRef.current = entry.id;
-                                  logoInputRef.current?.click();
-                                }}
-                                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                              >
-                                <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                                {entry.imageDataUrl ? 'Ganti Gambar' : 'Pilih Gambar'}
-                              </button>
-                              {entry.imageDataUrl && (
+                              <div className="flex flex-wrap items-center gap-2">
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    onUpdateEntry(entry.id, {imageDataUrl: null})
-                                  }
-                                  className="inline-flex min-h-[38px] items-center rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                                  onClick={() => {
+                                    activeLogoEntryIdRef.current = entry.id;
+                                    logoInputRef.current?.click();
+                                  }}
+                                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                                 >
-                                  Hapus Gambar
+                                  <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                                  {entry.imageDataUrl ? 'Ganti Gambar' : 'Pilih Gambar'}
                                 </button>
-                              )}
+                                {entry.imageDataUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onUpdateEntry(entry.id, {imageDataUrl: null})
+                                    }
+                                    className="inline-flex min-h-[38px] items-center rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                                  >
+                                    Hapus Gambar
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Logo size, vertical spacing, and alignment controls */}
+                            <div className="grid grid-cols-1 gap-3.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-3">
+                              <div className="space-y-1.5">
+                                <div className="flex items-center justify-between text-xs">
+                                  <label
+                                    htmlFor={`logo-size-${entry.id}`}
+                                    className="font-medium text-slate-700"
+                                  >
+                                    Ukuran Logo
+                                  </label>
+                                  <span className="font-mono text-slate-600 tabular-nums">
+                                    {entry.imageSize ?? DEFAULT_IMAGE_SIZE}%
+                                  </span>
+                                </div>
+                                <input
+                                  id={`logo-size-${entry.id}`}
+                                  type="range"
+                                  min={15}
+                                  max={100}
+                                  step={5}
+                                  value={entry.imageSize ?? DEFAULT_IMAGE_SIZE}
+                                  onChange={(event) =>
+                                    onUpdateEntry(entry.id, {
+                                      imageSize: Number(event.target.value),
+                                    })
+                                  }
+                                  className="w-full accent-blue-700"
+                                />
+                              </div>
+
+                              <div className="space-y-1.5">
+                                <div className="flex items-center justify-between text-xs">
+                                  <label
+                                    htmlFor={`logo-top-${entry.id}`}
+                                    className="font-medium text-slate-700"
+                                  >
+                                    Jarak Atas
+                                  </label>
+                                  <span className="font-mono text-slate-600 tabular-nums">
+                                    {entry.imageMarginTop ?? DEFAULT_IMAGE_MARGIN_TOP}px
+                                  </span>
+                                </div>
+                                <input
+                                  id={`logo-top-${entry.id}`}
+                                  type="range"
+                                  min={0}
+                                  max={48}
+                                  step={2}
+                                  value={entry.imageMarginTop ?? DEFAULT_IMAGE_MARGIN_TOP}
+                                  onChange={(event) =>
+                                    onUpdateEntry(entry.id, {
+                                      imageMarginTop: Number(event.target.value),
+                                    })
+                                  }
+                                  className="w-full accent-blue-700"
+                                />
+                              </div>
+
+                              <div className="space-y-1.5">
+                                <div className="flex items-center justify-between text-xs">
+                                  <label
+                                    htmlFor={`logo-bottom-${entry.id}`}
+                                    className="font-medium text-slate-700"
+                                  >
+                                    Jarak Bawah
+                                  </label>
+                                  <span className="font-mono text-slate-600 tabular-nums">
+                                    {entry.imageMarginBottom ?? DEFAULT_IMAGE_MARGIN_BOTTOM}px
+                                  </span>
+                                </div>
+                                <input
+                                  id={`logo-bottom-${entry.id}`}
+                                  type="range"
+                                  min={0}
+                                  max={48}
+                                  step={2}
+                                  value={entry.imageMarginBottom ?? DEFAULT_IMAGE_MARGIN_BOTTOM}
+                                  onChange={(event) =>
+                                    onUpdateEntry(entry.id, {
+                                      imageMarginBottom: Number(event.target.value),
+                                    })
+                                  }
+                                  className="w-full accent-blue-700"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-medium text-slate-600">
+                                  Posisi:
+                                </span>
+                                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                                  {([0, 1, 2] as ReceiptAlign[]).map((a) => {
+                                    const Icon =
+                                      a === 0 ? AlignLeft : a === 1 ? AlignCenter : AlignRight;
+                                    const label =
+                                      a === 0 ? 'Rata Kiri' : a === 1 ? 'Rata Tengah' : 'Rata Kanan';
+                                    return (
+                                      <button
+                                        key={a}
+                                        type="button"
+                                        onClick={() => onUpdateEntry(entry.id, {align: a})}
+                                        aria-label={label}
+                                        aria-pressed={entry.align === a}
+                                        className={`inline-flex h-8 w-9 items-center justify-center rounded-md transition-colors ${
+                                          entry.align === a
+                                            ? 'bg-white text-blue-700 shadow-sm'
+                                            : 'text-slate-600 hover:text-slate-900'
+                                        }`}
+                                      >
+                                        <Icon className="h-4 w-4" aria-hidden="true" />
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateEntry(entry.id, {
+                                    imageSize: DEFAULT_IMAGE_SIZE,
+                                    imageMarginTop: DEFAULT_IMAGE_MARGIN_TOP,
+                                    imageMarginBottom: DEFAULT_IMAGE_MARGIN_BOTTOM,
+                                    align: 1,
+                                  })
+                                }
+                                className="text-xs font-medium text-blue-700 hover:text-blue-800 hover:underline"
+                              >
+                                Reset Ukuran &amp; Jarak
+                              </button>
                             </div>
                           </div>
                         )}

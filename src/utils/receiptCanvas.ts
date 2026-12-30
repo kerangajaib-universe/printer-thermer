@@ -1,5 +1,11 @@
 import type {PaperWidth, ReceiptFont, ThermerEntry} from '../types/thermer';
-import {getPaperCharWidth} from './thermerParser';
+import {
+  DEFAULT_IMAGE_MARGIN_BOTTOM,
+  DEFAULT_IMAGE_MARGIN_TOP,
+  DEFAULT_IMAGE_SIZE,
+  formatEntriesWithAlignedColons,
+  getPaperCharWidth,
+} from './thermerParser';
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -114,8 +120,9 @@ export async function renderReceiptToPngBlob(
 
   const blocks: RenderBlock[] = [];
   let totalHeight = padY * 2;
+  const alignedEntries = formatEntriesWithAlignedColons(entries, charWidth);
 
-  for (const entry of entries) {
+  for (const entry of alignedEntries) {
     const size = entry.size ?? 'normal';
     const scaleX = size === 'double_both' ? baseScaleX * 1.8 : baseScaleX;
     const scaleY = size === 'normal' ? 1 : 1.8;
@@ -129,29 +136,29 @@ export async function renderReceiptToPngBlob(
     }
 
     if (entry.kind === 'image') {
+      const imgSize = Math.min(100, Math.max(15, entry.imageSize ?? DEFAULT_IMAGE_SIZE));
+      const marginTop = Math.min(48, Math.max(0, entry.imageMarginTop ?? DEFAULT_IMAGE_MARGIN_TOP));
+      const marginBottom = Math.min(48, Math.max(0, entry.imageMarginBottom ?? DEFAULT_IMAGE_MARGIN_BOTTOM));
       let img: HTMLImageElement | null = null;
       let drawW = 0;
       let drawH = 0;
       if (entry.imageDataUrl) {
         try {
           img = await loadImage(entry.imageDataUrl);
-          const maxImgW = contentWidth * 0.65;
-          const maxImgH = 140;
-          const ratio = Math.min(maxImgW / img.width, maxImgH / img.height, 1);
-          drawW = Math.max(24, Math.round(img.width * ratio));
-          drawH = Math.max(24, Math.round(img.height * ratio));
+          drawW = Math.max(24, Math.round(contentWidth * (imgSize / 100)));
+          drawH = Math.max(16, Math.round(drawW * (img.height / img.width)));
         } catch {
           img = null;
         }
       }
-      const h = img ? drawH + 14 : 42;
+      const h = marginTop + (img ? drawH : 38) + marginBottom;
       blocks.push({
         kind: 'image',
         height: h,
         entry,
         scaleX: 1,
         scaleY: 1,
-        extraPadY: 0,
+        extraPadY: marginTop,
         image: img,
         imgDrawW: drawW,
         imgDrawH: drawH,
@@ -216,18 +223,26 @@ export async function renderReceiptToPngBlob(
     }
 
     if (block.kind === 'image') {
+      const marginTop = extraPadY;
+      const imgSize = Math.min(100, Math.max(15, entry.imageSize ?? DEFAULT_IMAGE_SIZE));
       if (block.image && block.imgDrawW && block.imgDrawH) {
-        const x = (widthPx - block.imgDrawW) / 2;
-        ctx.drawImage(block.image, x, y + 7, block.imgDrawW, block.imgDrawH);
+        let x = (widthPx - block.imgDrawW) / 2;
+        if (entry.align === 0) x = padX;
+        else if (entry.align === 2) x = widthPx - padX - block.imgDrawW;
+        ctx.drawImage(block.image, x, y + marginTop, block.imgDrawW, block.imgDrawH);
       } else {
+        const boxW = Math.max(60, Math.round(contentWidth * (imgSize / 100)));
+        let x = (widthPx - boxW) / 2;
+        if (entry.align === 0) x = padX;
+        else if (entry.align === 2) x = widthPx - padX - boxW;
         ctx.strokeStyle = '#94A3B8';
         ctx.setLineDash([4, 4]);
-        ctx.strokeRect(padX + 20, y + 4, contentWidth - 40, block.height - 8);
+        ctx.strokeRect(x, y + marginTop, boxW, 38);
         ctx.setLineDash([]);
         ctx.fillStyle = '#64748B';
         ctx.font = `400 11px ${fontFamily}`;
         ctx.textAlign = 'center';
-        ctx.fillText('[LOGO / GAMBAR]', widthPx / 2, y + block.height / 2);
+        ctx.fillText('[LOGO / GAMBAR]', x + boxW / 2, y + marginTop + 19);
       }
       y += block.height;
       continue;

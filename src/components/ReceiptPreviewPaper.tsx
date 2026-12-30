@@ -1,6 +1,12 @@
 import {Image as ImageIcon} from 'lucide-react';
 import type {PaperWidth, ReceiptFont, ThermerEntry} from '../types/thermer';
-import {getPaperCharWidth} from '../utils/thermerParser';
+import {
+  DEFAULT_IMAGE_MARGIN_BOTTOM,
+  DEFAULT_IMAGE_MARGIN_TOP,
+  DEFAULT_IMAGE_SIZE,
+  formatEntriesWithAlignedColons,
+  getPaperCharWidth,
+} from '../utils/thermerParser';
 
 interface ReceiptPreviewPaperProps {
   entries: ThermerEntry[];
@@ -18,6 +24,7 @@ export function ReceiptPreviewPaper({
   onReceiptFontChange,
 }: ReceiptPreviewPaperProps) {
   const charWidth = getPaperCharWidth(paperWidth);
+  const displayEntries = formatEntriesWithAlignedColons(entries, charWidth);
 
   const fontClass =
     receiptFont === 'Anonymous Pro'
@@ -95,13 +102,13 @@ export function ReceiptPreviewPaper({
               : 'max-w-[260px] text-[13.5px]'
           }`}
         >
-          {entries.length === 0 ? (
+          {displayEntries.length === 0 ? (
             <p className="py-6 text-center text-xs italic text-slate-400">
               Nota kosong — tambahkan baris untuk melihat pratinjau.
             </p>
           ) : (
             <div className="space-y-0.5">
-              {entries.map((entry) => {
+              {displayEntries.map((entry) => {
                 const size = entry.size ?? 'normal';
                 const isDoubleHeight = size === 'double_height';
                 const isDoubleBoth = size === 'double_both';
@@ -128,16 +135,33 @@ export function ReceiptPreviewPaper({
                 }
 
                 if (entry.kind === 'image') {
+                  const imgSize = Math.min(100, Math.max(15, entry.imageSize ?? DEFAULT_IMAGE_SIZE));
+                  const marginTop = Math.min(48, Math.max(0, entry.imageMarginTop ?? DEFAULT_IMAGE_MARGIN_TOP));
+                  const marginBottom = Math.min(48, Math.max(0, entry.imageMarginBottom ?? DEFAULT_IMAGE_MARGIN_BOTTOM));
+                  const justifyClass =
+                    entry.align === 0
+                      ? 'justify-start'
+                      : entry.align === 2
+                        ? 'justify-end'
+                        : 'justify-center';
                   return (
-                    <div key={entry.id} className="flex justify-center py-2">
+                    <div
+                      key={entry.id}
+                      className={`flex ${justifyClass}`}
+                      style={{paddingTop: `${marginTop}px`, paddingBottom: `${marginBottom}px`}}
+                    >
                       {entry.imageDataUrl ? (
                         <img
                           src={entry.imageDataUrl}
                           alt="Logo nota"
-                          className="max-h-28 max-w-[75%] object-contain"
+                          className="h-auto max-w-full object-contain"
+                          style={{width: `${imgSize}%`}}
                         />
                       ) : (
-                        <div className="flex flex-col items-center justify-center rounded border border-dashed border-slate-300 px-6 py-3 text-[11px] text-slate-500">
+                        <div
+                          className="flex flex-col items-center justify-center rounded border border-dashed border-slate-300 px-3 py-3 text-[11px] text-slate-500"
+                          style={{width: `${imgSize}%`}}
+                        >
                           <ImageIcon className="mb-1 h-4 w-4 text-slate-400" aria-hidden="true" />
                           <span>[Logo / Gambar]</span>
                         </div>

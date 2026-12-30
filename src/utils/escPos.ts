@@ -1,5 +1,11 @@
 import type {PaperWidth, ThermerEntry} from '../types/thermer';
-import {formatTwoColumnLine, getPaperCharWidth} from './thermerParser';
+import {
+  DEFAULT_IMAGE_MARGIN_BOTTOM,
+  DEFAULT_IMAGE_MARGIN_TOP,
+  formatEntriesWithAlignedColons,
+  formatTwoColumnLine,
+  getPaperCharWidth,
+} from './thermerParser';
 
 // ESC/POS byte constants
 const ESC = 0x1b;
@@ -80,7 +86,9 @@ export function buildEscPosBytes(
   bytes.push(ESC, 0x40);
   bytes.push(ESC, 0x4d, 0x00);
 
-  for (const entry of entries) {
+  const alignedEntries = formatEntriesWithAlignedColons(entries, charWidth);
+
+  for (const entry of alignedEntries) {
     const size = entry.size ?? 'normal';
 
     if (entry.kind === 'divider') {
@@ -94,12 +102,16 @@ export function buildEscPosBytes(
     }
 
     if (entry.kind === 'image') {
+      const topGap = entry.imageMarginTop ?? DEFAULT_IMAGE_MARGIN_TOP;
+      const bottomGap = entry.imageMarginBottom ?? DEFAULT_IMAGE_MARGIN_BOTTOM;
+      if (topGap >= 24) bytes.push(LF);
       bytes.push(ESC, 0x21, 0x00);
-      bytes.push(ESC, 0x61, 0x01);
+      bytes.push(ESC, 0x61, entry.align);
       bytes.push(ESC, 0x45, 0x00);
       bytes.push(ESC, 0x2d, 0x00);
       bytes.push(...encodeAsciiSafe('[LOGO]'));
       bytes.push(LF);
+      if (bottomGap >= 24) bytes.push(LF);
       continue;
     }
 

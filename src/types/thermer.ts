@@ -43,6 +43,9 @@ export interface ThermerEntry {
   dividerChar: '-' | '_' | '*';
   // Image row
   imageDataUrl: string | null;
+  imageSize?: number; // percentage of printable width (20-100, default 70)
+  imageMarginTop?: number; // px (0-48, default 8)
+  imageMarginBottom?: number; // px (0-48, default 8)
   // Raw source reference
   rawType?: string | number | null;
 }
