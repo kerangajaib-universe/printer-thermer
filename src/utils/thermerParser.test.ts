@@ -12,6 +12,7 @@ import {
   buildEscPosBytes,
   chunkBytes,
   DEFAULT_BLE_CHUNK_SIZE,
+  imageDataToEscPosRaster,
   KNOWN_PRINTER_SERVICES,
 } from './escPos';
 
@@ -244,10 +245,82 @@ test('formatEntriesWithAlignedColons aligns consecutive label:value rows and pre
   // Standard two-column TOTAL stays two_column
   assert.equal(aligned[6].kind, 'two_column');
 
-  // ESC/POS output also includes the aligned colon text
-  const escText = new TextDecoder('latin1').decode(buildEscPosBytes(entries, '50mm'));
-  assert.ok(escText.includes('Shift       : 1'));
-  assert.ok(escText.includes('Pulau/Pompa : 2'));
+  // buildEscPosBytes MUST preserve exact editor text verbatim (no silent mutation)
+  const rawEscText = new TextDecoder('latin1').decode(
+    buildEscPosBytes(
+      [
+        parseSavedEntryRow({_id: 1, savedlistid: 1, content: 'Shift: 1', align: 0}),
+        parseSavedEntryRow({_id: 2, savedlistid: 1, content: 'Pulau/Pompa: 2', align: 0}),
+      ],
+      '50mm',
+    ),
+  );
+  assert.ok(rawEscText.includes('Shift: 1'));
+  assert.ok(rawEscText.includes('Pulau/Pompa: 2'));
+  assert.ok(!rawEscText.includes('Shift       : 1'));
+
+  // Passing explicitly aligned entries prints aligned colons
+  const alignedEscText = new TextDecoder('latin1').decode(buildEscPosBytes(aligned, '50mm'));
+  assert.ok(alignedEscText.includes('Shift       : 1'));
+  assert.ok(alignedEscText.includes('Pulau/Pompa : 2'));
+});
+
+test('imageDataToEscPosRaster emits GS v 0 bands, handles transparency over white, and captures green logo color', () => {
+  // 8x2 image: row 0 = [black, white, transparent, pertamina-green, white, white, white, white]
+  //            row 1 = all white
+  const rgba = new Uint8ClampedArray(8 * 2 * 4);
+  const setPx = (x: number, y: number, r: number, g: number, b: number, a: number) => {
+    const i = (y * 8 + x) * 4;
+    rgba[i] = r;
+    rgba[i + 1] = g;
+    rgba[i + 2] = b;
+    rgba[i + 3] = a;
+  };
+  for (let y = 0; y < 2; y += 1) {
+    for (let x = 0; x < 8; x += 1) {
+      setPx(x, y, 255, 255, 255, 255);
+    }
+  }
+  setPx(0, 0, 0, 0, 0, 255); // black -> bit 7 (0x80)
+  setPx(2, 0, 0, 0, 0, 0); // transparent -> composited to white -> 0
+  setPx(3, 0, 0x8c, 0xc6, 0x3f, 255); // Pertamina green -> bit 4 (0x10)
+
+  const raster = imageDataToEscPosRaster(rgba, 8, 2);
+  // Header: GS v 0 m(0) xL(1) xH(0) yL(2) yH(0)
+  assert.deepEqual(Array.from(raster.slice(0, 8)), [0x1d, 0x76, 0x30, 0x00, 1, 0, 2, 0]);
+  assert.equal(raster[8], 0b10010000);
+  assert.equal(raster[9], 0x00);
+
+  // Band slicing splits 5 rows into 2+2+1 when bandHeight=2
+  const tall = new Uint8ClampedArray(8 * 5 * 4).fill(255);
+  const banded = imageDataToEscPosRaster(tall, 8, 5, {bandHeight: 2});
+  // Each 2-row band = 8 header + 2 data = 10 bytes; final 1-row band = 8 + 1 = 9 bytes
+  assert.equal(banded.length, 10 + 10 + 9);
+  assert.deepEqual(Array.from(banded.slice(20, 28)), [0x1d, 0x76, 0x30, 0x00, 1, 0, 1, 0]);
+});
+
+test('buildEscPosBytes prints raster bitmap instead of literal [LOGO] text', () => {
+  const imgEntry = {
+    ...parseSavedEntryRow({_id: 99, savedlistid: 1, content: '{"0":48}', imgcontent: null}),
+    imageMarginTop: 10,
+    imageMarginBottom: 6,
+  };
+  // Without raster map: should NOT print "[LOGO]" text
+  const emptyText = new TextDecoder('latin1').decode(buildEscPosBytes([imgEntry], '50mm'));
+  assert.equal(emptyText.includes('[LOGO]'), false);
+
+  // With raster map: emits ESC J feed + GS v 0 raster bytes + ESC J bottom feed
+  const fakeRaster = new Uint8Array([0x1d, 0x76, 0x30, 0x00, 1, 0, 1, 0, 0xff]);
+  const map = new Map<number, Uint8Array>([[99, fakeRaster]]);
+  const out = buildEscPosBytes([imgEntry], '50mm', map);
+  const outArr = Array.from(out);
+  const hasSeq = (seq: number[]) =>
+    outArr.some((_, i) => seq.every((b, j) => outArr[i + j] === b));
+
+  assert.equal(hasSeq([0x1b, 0x4a, 20]), true, 'Missing top ESC J feed');
+  assert.equal(hasSeq([0x1d, 0x76, 0x30, 0x00, 1, 0, 1, 0, 0xff]), true, 'Missing GS v 0 raster');
+  assert.equal(hasSeq([0x1b, 0x4a, 12]), true, 'Missing bottom ESC J feed');
+  assert.equal(new TextDecoder('latin1').decode(out).includes('[LOGO]'), false);
 });
 
 test('formatEntriesWithAlignedColons aligns two_column rows that use colon markers', () => {

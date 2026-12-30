@@ -3,7 +3,6 @@ import {
   DEFAULT_IMAGE_MARGIN_BOTTOM,
   DEFAULT_IMAGE_MARGIN_TOP,
   DEFAULT_IMAGE_SIZE,
-  formatEntriesWithAlignedColons,
   getPaperCharWidth,
 } from './thermerParser';
 
@@ -120,9 +119,8 @@ export async function renderReceiptToPngBlob(
 
   const blocks: RenderBlock[] = [];
   let totalHeight = padY * 2;
-  const alignedEntries = formatEntriesWithAlignedColons(entries, charWidth);
 
-  for (const entry of alignedEntries) {
+  for (const entry of entries) {
     const size = entry.size ?? 'normal';
     const scaleX = size === 'double_both' ? baseScaleX * 1.8 : baseScaleX;
     const scaleY = size === 'normal' ? 1 : 1.8;

@@ -284,6 +284,23 @@ export default function App() {
     [activeReceiptId, updateDatabase],
   );
 
+  const handleReplaceEntries = useCallback(
+    (nextEntries: ThermerEntry[]) => {
+      if (activeReceiptId === null) return;
+      updateDatabase((prev) => ({
+        ...prev,
+        receipts: prev.receipts.map((r) =>
+          r.id === activeReceiptId ? {...r, entriesCount: nextEntries.length} : r,
+        ),
+        entriesByReceiptId: {
+          ...prev.entriesByReceiptId,
+          [activeReceiptId]: nextEntries.map((item, i) => ({...item, sort: i + 1})),
+        },
+      }));
+    },
+    [activeReceiptId, updateDatabase],
+  );
+
   if (!hydrated) {
     return (
       <div className="flex min-h-screen flex-col bg-slate-50">
@@ -351,6 +368,7 @@ export default function App() {
           onAddEntry={handleAddEntry}
           onDeleteEntry={handleDeleteEntry}
           onMoveEntry={handleMoveEntry}
+          onReplaceEntries={handleReplaceEntries}
         />
       ) : (
         <ReceiptListView

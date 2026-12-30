@@ -4,7 +4,6 @@ import {
   DEFAULT_IMAGE_MARGIN_BOTTOM,
   DEFAULT_IMAGE_MARGIN_TOP,
   DEFAULT_IMAGE_SIZE,
-  formatEntriesWithAlignedColons,
   getPaperCharWidth,
 } from '../utils/thermerParser';
 
@@ -24,7 +23,6 @@ export function ReceiptPreviewPaper({
   onReceiptFontChange,
 }: ReceiptPreviewPaperProps) {
   const charWidth = getPaperCharWidth(paperWidth);
-  const displayEntries = formatEntriesWithAlignedColons(entries, charWidth);
 
   const fontClass =
     receiptFont === 'Anonymous Pro'
@@ -102,13 +100,13 @@ export function ReceiptPreviewPaper({
               : 'max-w-[260px] text-[13.5px]'
           }`}
         >
-          {displayEntries.length === 0 ? (
+          {entries.length === 0 ? (
             <p className="py-6 text-center text-xs italic text-slate-400">
               Nota kosong — tambahkan baris untuk melihat pratinjau.
             </p>
           ) : (
             <div className="space-y-0.5">
-              {displayEntries.map((entry) => {
+              {entries.map((entry) => {
                 const size = entry.size ?? 'normal';
                 const isDoubleHeight = size === 'double_height';
                 const isDoubleBoth = size === 'double_both';

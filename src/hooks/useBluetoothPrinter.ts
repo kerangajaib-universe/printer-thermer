@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import type {PaperWidth, ThermerEntry} from '../types/thermer';
 import {
-  buildEscPosBytes,
+  buildEscPosBytesAsync,
   connectBluetoothPrinter,
   disconnectBluetoothPrinter,
   getBluetoothUnavailableMessage,
@@ -128,7 +128,7 @@ export function useBluetoothPrinter(): BluetoothPrinterState {
       setPrinting(true);
       setProgress(null);
       try {
-        const payload = buildEscPosBytes(entries, paperWidth);
+        const payload = await buildEscPosBytesAsync(entries, paperWidth);
         await sendEscPosChunked(activeHandle, payload, {
           onProgress: (sent, total) => setProgress({sent, total}),
         });

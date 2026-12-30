@@ -2,13 +2,14 @@ import type {PaperWidth, ThermerEntry} from '../types/thermer';
 import {
   DEFAULT_IMAGE_MARGIN_BOTTOM,
   DEFAULT_IMAGE_MARGIN_TOP,
-  formatEntriesWithAlignedColons,
+  DEFAULT_IMAGE_SIZE,
   formatTwoColumnLine,
   getPaperCharWidth,
 } from './thermerParser';
 
 // ESC/POS byte constants
 const ESC = 0x1b;
+const GS = 0x1d;
 const LF = 0x0a;
 
 export const DEFAULT_BLE_CHUNK_SIZE = 20;
@@ -67,17 +68,148 @@ export function chunkBytes(
   return chunks;
 }
 
+export const DEFAULT_RASTER_THRESHOLD = 190;
+export const DEFAULT_RASTER_BAND_HEIGHT = 24;
+
+export function getPaperDotWidth(paperWidth: PaperWidth): number {
+  return paperWidth === '80mm' ? 576 : 384;
+}
+
+/**
+ * Pure RGBA -> ESC/POS raster bitmap encoder (`GS v 0`).
+ * Composites alpha over white so transparent PNG logos (e.g. Pertamina)
+ * stay crisp instead of turning solid black. Slices tall images into
+ * horizontal bands to prevent small printer SRAM buffer overflows.
+ */
+export function imageDataToEscPosRaster(
+  rgba: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number,
+  options?: {
+    threshold?: number;
+    bandHeight?: number;
+  },
+): Uint8Array {
+  const safeW = Math.max(1, Math.floor(width));
+  const safeH = Math.max(1, Math.floor(height));
+  const threshold = options?.threshold ?? DEFAULT_RASTER_THRESHOLD;
+  const bandHeight = Math.max(1, Math.floor(options?.bandHeight ?? DEFAULT_RASTER_BAND_HEIGHT));
+  const bytesPerRow = Math.ceil(safeW / 8);
+  const xL = bytesPerRow & 0xff;
+  const xH = (bytesPerRow >> 8) & 0xff;
+
+  const out: number[] = [];
+
+  for (let startY = 0; startY < safeH; startY += bandHeight) {
+    const sliceH = Math.min(bandHeight, safeH - startY);
+    const yL = sliceH & 0xff;
+    const yH = (sliceH >> 8) & 0xff;
+
+    // GS v 0 m xL xH yL yH (m = 0x00 normal density)
+    out.push(GS, 0x76, 0x30, 0x00, xL, xH, yL, yH);
+
+    for (let dy = 0; dy < sliceH; dy += 1) {
+      const y = startY + dy;
+      for (let byteX = 0; byteX < bytesPerRow; byteX += 1) {
+        let byteVal = 0;
+        for (let bit = 0; bit < 8; bit += 1) {
+          const x = byteX * 8 + bit;
+          if (x >= safeW) continue;
+          const idx = (y * safeW + x) * 4;
+          const alpha = (rgba[idx + 3] ?? 255) / 255;
+          const r = rgba[idx] * alpha + 255 * (1 - alpha);
+          const g = rgba[idx + 1] * alpha + 255 * (1 - alpha);
+          const b = rgba[idx + 2] * alpha + 255 * (1 - alpha);
+          const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+          if (luminance < threshold) {
+            byteVal |= 0x80 >> bit;
+          }
+        }
+        out.push(byteVal);
+      }
+    }
+  }
+
+  return new Uint8Array(out);
+}
+
+/**
+ * Load an image data URL / URL into an offscreen Canvas scaled to the user's
+ * configured percentage width and encode it as ESC/POS raster bytes.
+ */
+export async function loadImageToEscPosRaster(
+  imageDataUrl: string,
+  paperWidth: PaperWidth,
+  imageSizePercent: number = DEFAULT_IMAGE_SIZE,
+): Promise<Uint8Array> {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    throw new Error('Canvas tidak tersedia untuk mengonversi logo ke format printer.');
+  }
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.crossOrigin = 'anonymous';
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Gagal memuat gambar logo untuk dicetak ke printer.'));
+    el.src = imageDataUrl;
+  });
+
+  if (img.width <= 0 || img.height <= 0) {
+    throw new Error('Ukuran gambar logo tidak valid.');
+  }
+
+  const maxDots = getPaperDotWidth(paperWidth);
+  const clampedSize = Math.min(100, Math.max(15, imageSizePercent));
+  const rawTargetW = Math.max(24, Math.min(maxDots, Math.round(maxDots * (clampedSize / 100))));
+  // Align width to a clean multiple of 8 dots for universal printer compatibility.
+  const targetW = Math.max(8, Math.min(maxDots, Math.round(rawTargetW / 8) * 8));
+  const targetH = Math.max(8, Math.round(targetW * (img.height / img.width)));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Konteks Canvas 2D tidak tersedia untuk mengonversi logo.');
+  }
+
+  // Fill solid white background before drawing so transparent PNGs print cleanly.
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, targetW, targetH);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, targetW, targetH);
+
+  const imageData = ctx.getImageData(0, 0, targetW, targetH);
+  return imageDataToEscPosRaster(imageData.data, targetW, targetH);
+}
+
+/**
+ * Emit ESC J n vertical paper feed in dots (0-255).
+ */
+function pushFeedDots(bytes: number[], pxMargin: number): void {
+  let remaining = Math.max(0, Math.round(pxMargin * 2));
+  while (remaining > 0) {
+    const step = Math.min(255, remaining);
+    bytes.push(ESC, 0x4a, step);
+    remaining -= step;
+  }
+}
+
 /**
  * Convert receipt entries into a raw ESC/POS Uint8Array buffer:
+ * - Preserves exact text as typed in the editor (no silent space injection)
  * - Init: [0x1B, 0x40], Font A: [0x1B, 0x4D, 0x00]
  * - Align: left [0x1B, 0x61, 0x00], center [0x1B, 0x61, 0x01], right [0x1B, 0x61, 0x02]
  * - Bold: on [0x1B, 0x45, 0x01], off [0x1B, 0x45, 0x00]
  * - Size: Normal [0x1B, 0x21, 0x00], Double Height [0x1B, 0x21, 0x10], Double Both [0x1B, 0x21, 0x30]
+ * - Image: GS v 0 raster bitmap bytes when provided via `rasterByEntryId`
  * - End: Feed 4 lines [0x1B, 0x64, 0x04]
  */
 export function buildEscPosBytes(
   entries: ThermerEntry[],
   paperWidth: PaperWidth = '50mm',
+  rasterByEntryId?: ReadonlyMap<number, Uint8Array>,
 ): Uint8Array {
   const charWidth = getPaperCharWidth(paperWidth); // 32 (50mm) or 48 (80mm)
   const bytes: number[] = [];
@@ -86,9 +218,7 @@ export function buildEscPosBytes(
   bytes.push(ESC, 0x40);
   bytes.push(ESC, 0x4d, 0x00);
 
-  const alignedEntries = formatEntriesWithAlignedColons(entries, charWidth);
-
-  for (const entry of alignedEntries) {
+  for (const entry of entries) {
     const size = entry.size ?? 'normal';
 
     if (entry.kind === 'divider') {
@@ -102,16 +232,24 @@ export function buildEscPosBytes(
     }
 
     if (entry.kind === 'image') {
-      const topGap = entry.imageMarginTop ?? DEFAULT_IMAGE_MARGIN_TOP;
-      const bottomGap = entry.imageMarginBottom ?? DEFAULT_IMAGE_MARGIN_BOTTOM;
-      if (topGap >= 24) bytes.push(LF);
+      const raster = rasterByEntryId?.get(entry.id);
+      if (!raster || raster.length === 0) {
+        // Do not print literal "[LOGO]" text when an image is missing or empty placeholder.
+        continue;
+      }
+      const topGap = Math.min(48, Math.max(0, entry.imageMarginTop ?? DEFAULT_IMAGE_MARGIN_TOP));
+      const bottomGap = Math.min(48, Math.max(0, entry.imageMarginBottom ?? DEFAULT_IMAGE_MARGIN_BOTTOM));
+
+      pushFeedDots(bytes, topGap);
       bytes.push(ESC, 0x21, 0x00);
-      bytes.push(ESC, 0x61, entry.align);
       bytes.push(ESC, 0x45, 0x00);
       bytes.push(ESC, 0x2d, 0x00);
-      bytes.push(...encodeAsciiSafe('[LOGO]'));
+      bytes.push(ESC, 0x61, entry.align);
+      for (let i = 0; i < raster.length; i += 1) {
+        bytes.push(raster[i]);
+      }
       bytes.push(LF);
-      if (bottomGap >= 24) bytes.push(LF);
+      pushFeedDots(bytes, bottomGap);
       continue;
     }
 
@@ -176,6 +314,31 @@ export function buildEscPosBytes(
   bytes.push(ESC, 0x64, 0x04);
 
   return new Uint8Array(bytes);
+}
+
+/**
+ * Async ESC/POS builder for real Bluetooth printing: loads and converts all
+ * logo/image entries into ESC/POS `GS v 0` raster bitmap bytes before building
+ * the full payload.
+ */
+export async function buildEscPosBytesAsync(
+  entries: ThermerEntry[],
+  paperWidth: PaperWidth = '50mm',
+): Promise<Uint8Array> {
+  const rasterByEntryId = new Map<number, Uint8Array>();
+
+  for (const entry of entries) {
+    if (entry.kind !== 'image' || !entry.imageDataUrl) continue;
+    const sizePercent = entry.imageSize ?? DEFAULT_IMAGE_SIZE;
+    const raster = await loadImageToEscPosRaster(
+      entry.imageDataUrl,
+      paperWidth,
+      sizePercent,
+    );
+    rasterByEntryId.set(entry.id, raster);
+  }
+
+  return buildEscPosBytes(entries, paperWidth, rasterByEntryId);
 }
 
 export interface BluetoothCharacteristicLike {

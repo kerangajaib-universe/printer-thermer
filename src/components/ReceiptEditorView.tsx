@@ -1,6 +1,7 @@
 import {useRef, useState, type ChangeEvent} from 'react';
 import {
   AlignCenter,
+  AlignJustify,
   AlignLeft,
   AlignRight,
   ArrowDown,
@@ -37,7 +38,9 @@ import {
   DEFAULT_IMAGE_MARGIN_BOTTOM,
   DEFAULT_IMAGE_MARGIN_TOP,
   DEFAULT_IMAGE_SIZE,
+  formatEntriesWithAlignedColons,
   formatRowNumber,
+  getPaperCharWidth,
 } from '../utils/thermerParser';
 import {ReceiptPreviewPaper} from './ReceiptPreviewPaper';
 
@@ -63,6 +66,7 @@ interface ReceiptEditorViewProps {
   onAddEntry: (kind: EntryKind) => number;
   onDeleteEntry: (entryId: number) => void;
   onMoveEntry: (entryId: number, direction: 'up' | 'down') => void;
+  onReplaceEntries: (nextEntries: ThermerEntry[]) => void;
 }
 
 export function ReceiptEditorView({
@@ -75,6 +79,7 @@ export function ReceiptEditorView({
   onAddEntry,
   onDeleteEntry,
   onMoveEntry,
+  onReplaceEntries,
 }: ReceiptEditorViewProps) {
   const [selectedEntryId, setSelectedEntryId] = useState<number | null>(null);
   const [mobileTab, setMobileTab] = useState<'editor' | 'preview'>('editor');
@@ -252,9 +257,42 @@ export function ReceiptEditorView({
             <h1 className="text-sm font-semibold text-slate-900">
               Baris Nota ({entries.length})
             </h1>
-            <p className="text-xs text-slate-500">
-              Klik baris untuk mengedit isi, posisi, atau cetak tebal
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const aligned = formatEntriesWithAlignedColons(
+                    entries,
+                    getPaperCharWidth(paperWidth),
+                  );
+                  const changed = aligned.some(
+                    (row, i) =>
+                      row.text !== entries[i]?.text ||
+                      row.kind !== entries[i]?.kind ||
+                      row.align !== entries[i]?.align,
+                  );
+                  if (changed) {
+                    onReplaceEntries(aligned);
+                    setActionMessage({
+                      tone: 'success',
+                      text: 'Tanda titik dua (:) sudah dirapikan langsung di ruang edit dan pratinjau.',
+                    });
+                  } else {
+                    setActionMessage({
+                      tone: 'error',
+                      text: 'Tidak ditemukan 2 baris berurutan dengan format "label : nilai" yang perlu dirapikan.',
+                    });
+                  }
+                }}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800 whitespace-nowrap"
+              >
+                <AlignJustify className="h-3.5 w-3.5" aria-hidden="true" />
+                Rapikan Titik Dua (:)
+              </button>
+              <p className="hidden text-xs text-slate-500 sm:block">
+                Klik baris untuk mengedit
+              </p>
+            </div>
           </div>
 
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
@@ -340,7 +378,7 @@ export function ReceiptEditorView({
                               }`}
                             >
                               <span
-                                className={`truncate ${entry.bold ? 'font-bold' : ''} ${
+                                className={`truncate whitespace-pre ${entry.bold ? 'font-bold' : ''} ${
                                   entry.underline ? 'underline' : ''
                                 }`}
                               >
